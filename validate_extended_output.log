@@ -1,0 +1,11 @@
+Loading model from /home/ubuntu/models/Huihui-Qwen3.5-27B-abliterated ...
+The fast path is not available because one of the required library is not installed. Falling back to torch implementation. To install follow https://github.com/fla-org/flash-linear-attention#installation and https://github.com/Dao-AILab/causal-conv1d
+Loading weights:   0%|          | 0/851 [00:00<?, ?it/s]Loading weights:  71%|███████   | 601/851 [00:00<00:00, 5987.81it/s]Loading weights: 100%|██████████| 851/851 [00:00<00:00, 6056.68it/s]
+Model loaded in 1.7s
+Layers: 64 total, 16 full_attention, 48 deltanet/other
+Generating 100 tokens per prompt, 12 prompts
+==========================================================================================
+
+[1/12] "def merge_sort(arr):\n    ..."
+The following generation flags are not valid and may be ignored: ['temperature', 'top_p', 'top_k']. Set `TRANSFORMERS_VERBOSITY=info` for more details.
+  verify done in 200.9s

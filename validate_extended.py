@@ -3,6 +3,7 @@
 Tests 100 tokens across 12 diverse prompts. Reports per-prompt match rate,
 overall statistics, and first divergence point per prompt.
 """
+import sys
 import time
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -37,38 +38,41 @@ PROMPTS = [
     "Expliquez en français le concept de la relativité générale:",
 ]
 
+def log(msg=""):
+    print(msg, flush=True)
+
 def set_skip_attention(layers, skip: bool):
     for layer in layers:
         if getattr(layer, "layer_type", "") == "full_attention":
             layer._skip_attention = skip
 
 def main():
-    print(f"Loading model from {MODEL_PATH} ...")
+    log(f"Loading model from {MODEL_PATH} ...")
     t0 = time.time()
     tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH, trust_remote_code=True)
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_PATH,
-        torch_dtype=torch.float32,
+        dtype=torch.float16,
         device_map="cpu",
         trust_remote_code=True,
     )
     model.eval()
-    print(f"Model loaded in {time.time() - t0:.1f}s")
+    log(f"Model loaded in {time.time() - t0:.1f}s")
 
     layers = model.model.layers
 
     # Count layer types
     full_attn = sum(1 for l in layers if getattr(l, "layer_type", "") == "full_attention")
     delta = sum(1 for l in layers if getattr(l, "layer_type", "") != "full_attention")
-    print(f"Layers: {len(layers)} total, {full_attn} full_attention, {delta} deltanet/other")
-    print(f"Generating {MAX_NEW_TOKENS} tokens per prompt, {len(PROMPTS)} prompts")
-    print("=" * 90)
+    log(f"Layers: {len(layers)} total, {full_attn} full_attention, {delta} deltanet/other")
+    log(f"Generating {MAX_NEW_TOKENS} tokens per prompt, {len(PROMPTS)} prompts")
+    log("=" * 90)
 
     results = []
 
     for idx, prompt in enumerate(PROMPTS):
         label = prompt[:60].replace("\n", "\\n")
-        print(f"\n[{idx+1}/{len(PROMPTS)}] \"{label}...\"")
+        log(f"\n[{idx+1}/{len(PROMPTS)}] \"{label}...\"")
 
         inputs = tokenizer(prompt, return_tensors="pt")
         input_len = inputs.input_ids.shape[1]
@@ -79,6 +83,7 @@ def main():
         with torch.no_grad():
             out_v = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False)
         t_verify = time.time() - t1
+        log(f"  verify done in {t_verify:.1f}s")
 
         # --- DeltaNet-only (draft) ---
         set_skip_attention(layers, True)
@@ -86,6 +91,7 @@ def main():
         with torch.no_grad():
             out_d = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False)
         t_draft = time.time() - t2
+        log(f"  draft done in {t_draft:.1f}s")
 
         # Reset
         set_skip_attention(layers, False)
@@ -122,8 +128,8 @@ def main():
         })
 
         div_str = f"token {first_div}" if first_div is not None else "NONE (perfect match)"
-        print(f"  Match: {matches}/{total} ({match_pct:.1f}%)  |  First divergence: {div_str}")
-        print(f"  Time: verify={t_verify:.1f}s  draft={t_draft:.1f}s")
+        log(f"  Match: {matches}/{total} ({match_pct:.1f}%)  |  First divergence: {div_str}")
+        log(f"  Time: verify={t_verify:.1f}s  draft={t_draft:.1f}s")
 
         if first_div is not None and first_div < total:
             # Show tokens around divergence
@@ -133,42 +139,42 @@ def main():
             d_ctx = tokenizer.decode(draft_toks[ctx_start:ctx_end])
             v_tok = tokenizer.decode([verify_toks[first_div]]) if first_div < len(verify_toks) else "<EOS>"
             d_tok = tokenizer.decode([draft_toks[first_div]]) if first_div < len(draft_toks) else "<EOS>"
-            print(f"  Divergence detail @ token {first_div}: verify='{v_tok}' vs draft='{d_tok}'")
-            print(f"    verify context: ...{repr(v_ctx)}")
-            print(f"    draft  context: ...{repr(d_ctx)}")
+            log(f"  Divergence detail @ token {first_div}: verify='{v_tok}' vs draft='{d_tok}'")
+            log(f"    verify context: ...{repr(v_ctx)}")
+            log(f"    draft  context: ...{repr(d_ctx)}")
 
     # Summary
-    print("\n" + "=" * 90)
-    print("SUMMARY")
-    print("=" * 90)
+    log("\n" + "=" * 90)
+    log("SUMMARY")
+    log("=" * 90)
     total_matches = sum(r["matches"] for r in results)
     total_tokens = sum(r["total"] for r in results)
     perfect = sum(1 for r in results if r["first_div"] is None)
     overall_pct = 100 * total_matches / total_tokens if total_tokens else 0
 
-    print(f"Prompts tested: {len(results)}")
-    print(f"Tokens per prompt: {MAX_NEW_TOKENS}")
-    print(f"Overall match rate: {total_matches}/{total_tokens} ({overall_pct:.2f}%)")
-    print(f"Perfect match prompts: {perfect}/{len(results)}")
+    log(f"Prompts tested: {len(results)}")
+    log(f"Tokens per prompt: {MAX_NEW_TOKENS}")
+    log(f"Overall match rate: {total_matches}/{total_tokens} ({overall_pct:.2f}%)")
+    log(f"Perfect match prompts: {perfect}/{len(results)}")
 
     # Per-prompt table
-    print(f"\n{'#':<3} {'Match%':>7} {'Matches':>8} {'1st Div':>8}  Prompt")
-    print("-" * 90)
+    log(f"\n{'#':<3} {'Match%':>7} {'Matches':>8} {'1st Div':>8}  Prompt")
+    log("-" * 90)
     for i, r in enumerate(results):
         div_s = str(r["first_div"]) if r["first_div"] is not None else "-"
-        print(f"{i+1:<3} {r['pct']:>6.1f}% {r['matches']:>4}/{r['total']:<4} {div_s:>8}  {r['prompt'][:55]}")
+        log(f"{i+1:<3} {r['pct']:>6.1f}% {r['matches']:>4}/{r['total']:<4} {div_s:>8}  {r['prompt'][:55]}")
 
     # Divergence histogram
     divs = [r["first_div"] for r in results if r["first_div"] is not None]
     if divs:
-        print(f"\nDivergence points: {sorted(divs)}")
-        print(f"Earliest divergence: token {min(divs)}")
-        print(f"Latest divergence: token {max(divs)}")
+        log(f"\nDivergence points: {sorted(divs)}")
+        log(f"Earliest divergence: token {min(divs)}")
+        log(f"Latest divergence: token {max(divs)}")
     else:
-        print("\nNo divergences found - 100% match across all prompts!")
+        log("\nNo divergences found - 100% match across all prompts!")
 
     total_time = sum(r["t_verify"] + r["t_draft"] for r in results)
-    print(f"\nTotal wall time (generation only): {total_time:.0f}s ({total_time/60:.1f}min)")
+    log(f"\nTotal wall time (generation only): {total_time:.0f}s ({total_time/60:.1f}min)")
 
 if __name__ == "__main__":
     main()

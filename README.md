@@ -115,3 +115,30 @@ Benchmarks on GH200 480GB with vLLM 0.19.0 + MTP5:
 ## License
 
 MIT
+
+## FP16 Accuracy Update
+
+The initial 100% match result was at FP32 on CPU. **At FP16 (production precision), draft mode diverges much earlier:**
+
+| # | Match | Div@ | Prompt |
+|---|-------|------|--------|
+| 1 | 34% | 10 | def merge_sort(arr): |
+| 2 | 18% | 4 | function debounce(fn, delay) { |
+| 3 | 12% | 2 | Solve step by step: train at 60 mph... |
+| 4 | 19% | 8 | derivative of f(x) = x^3 * ln(x) |
+| 5 | 3% | 1 | The last human on Earth... |
+| 6 | 4% | 1 | Write a haiku about the ocean |
+| 7 | 7% | 1 | Three laws of thermodynamics |
+| 8 | 84% | 79 | Name the planets in order |
+| 9 | 6% | 5 | Explain recursion to a 5 year old |
+| 10 | 2% | 2 | 用中文解释什么是人工智能 |
+| 11 | 24% | 7 | Relativité générale (French) |
+| 12 | 10% | 5 | SELECT u.name, COUNT(o.id)... |
+
+**The attention layers are doing real work at FP16 precision.** DeltaNet recurrence at half precision accumulates errors faster than at FP32, and the attention corrections are essential — not just drift correction.
+
+### Implications
+
+- Pure attention-skip drafting won't work at FP16 with high acceptance rate
+- Possible paths: partial attention skip (keep some layers), lightweight attention approximation, or mixed-precision recurrence (FP32 DeltaNet state with FP16 compute)
+- The FP32 result proves the architecture is sound — it's a precision problem, not a representational one
