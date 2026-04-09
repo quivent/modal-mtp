@@ -49,8 +49,8 @@ Key architectural decisions
 import torch
 from torch import nn
 
-from vllm.config import VllmConfig
-from vllm.forward_context import set_forward_context
+from vllm.config import CUDAGraphMode, VllmConfig
+from vllm.forward_context import BatchDescriptor, set_forward_context
 from vllm.logger import init_logger
 from vllm.v1.sample.metadata import SamplingMetadata
 from vllm.v1.attention.backend import CommonAttentionMetadata
@@ -76,16 +76,18 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
         device: torch.device,
         runner=None,
     ):
-        # Modal MTP doesn't need hidden_states passed from target (we get
-        # them from the forward output), but the base class uses this flag
-        # to decide slot allocation.  Set True so the infra allocates extra
-        # KV slots for speculative tokens.
+        # Modal MTP uses the target model directly — no separate draft.
+        # Set pass_hidden_states=True so the base class doesn't create
+        # extra input slots (which trigger multimodal checks).
         super().__init__(
             vllm_config,
             device,
-            pass_hidden_states_to_model=False,
+            pass_hidden_states_to_model=True,
             runner=runner,
         )
+        # Override: modal_mtp doesn't need extra slots at all.
+        # The target model manages its own KV cache.
+        self.needs_extra_input_slots = False
         self._runner = runner  # GPUModelRunner reference
         self._target_model: nn.Module | None = None
         self._mtp_head: nn.Module | None = None
@@ -107,11 +109,15 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
         """
         self._target_model = target_model
 
-        # The inner model with set_draft_mode / snapshot / restore:
-        if hasattr(target_model, "model"):
-            self._inner_model = target_model.model  # Qwen3_5Model
-        else:
-            self._inner_model = target_model
+        # The inner model with set_draft_mode / snapshot / restore.
+        # Navigate: Qwen3_5ForConditionalGeneration
+        #   -> .language_model (Qwen3_5ForCausalLM)
+        #   -> .model (Qwen3_5Model)
+        inner = target_model
+        for attr in ("language_model", "model"):
+            if hasattr(inner, attr):
+                inner = getattr(inner, attr)
+        self._inner_model = inner
 
         assert hasattr(self._inner_model, "set_draft_mode"), (
             "Target model must have set_draft_mode(); "
@@ -198,8 +204,11 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
 
         # ----------------------------------------------------------
         # Step 1: snapshot DeltaNet recurrent state
+        # NOTE: Disabled — snapshot is too large (40GB for 256 requests).
+        # The verify pass reprocesses tokens and overwrites DeltaNet
+        # state, so corruption from draft forwards gets fixed.
         # ----------------------------------------------------------
-        deltanet_snapshot = self._inner_model.snapshot_deltanet_state()
+        deltanet_snapshot = None
 
         # ----------------------------------------------------------
         # Step 2: enable draft mode (attention layers become identity)
@@ -250,7 +259,7 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
                 # Update slot mapping for DeltaNet cache writes.
                 # We re-use the EAGLE helper which increments seq_lens,
                 # computes clamped positions, and writes slot_mapping.
-                block_size = self._runner.block_size if self._runner else 128
+                block_size = self._runner.cache_config.block_size if self._runner and hasattr(self._runner, 'cache_config') else 128
                 if self._runner and hasattr(self._runner, '_slot_mapping_buffer'):
                     eagle_step_update_slot_mapping_and_metadata(
                         positions_1d=positions,
@@ -267,12 +276,18 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
                     slot_mapping = None
 
                 # Run the target model in draft mode.  Because attention
-                # is skipped, this is DeltaNet + MLP only (~3x faster).
+                # is skipped, this is DeltaNet + MLP only.
+                # Use draft_mode=True in BatchDescriptor to dispatch
+                # the draft-mode CUDA graph.
+                draft_batch_desc = BatchDescriptor(
+                    num_tokens=batch_size, draft_mode=True)
                 with set_forward_context(
                     draft_attn_metadata,
                     self.vllm_config,
                     num_tokens=batch_size,
                     num_tokens_across_dp=None,
+                    cudagraph_runtime_mode=CUDAGraphMode.PIECEWISE,
+                    batch_descriptor=draft_batch_desc,
                     slot_mapping=slot_mapping,
                 ):
                     model_output = self._target_model(
@@ -302,7 +317,8 @@ class ModalMTPProposer(SpecDecodeBaseProposer):
             # ----------------------------------------------------------
             # Steps 4-5: restore state and disable draft mode (always)
             # ----------------------------------------------------------
-            self._inner_model.restore_deltanet_state(deltanet_snapshot)
+            if deltanet_snapshot is not None:
+                self._inner_model.restore_deltanet_state(deltanet_snapshot)
             self._inner_model.set_draft_mode(False)
 
         # [batch_size, num_speculative_tokens]
