@@ -9,3 +9,20 @@ Generating 100 tokens per prompt, 12 prompts
 [1/12] "def merge_sort(arr):\n    ..."
 The following generation flags are not valid and may be ignored: ['temperature', 'top_p', 'top_k']. Set `TRANSFORMERS_VERBOSITY=info` for more details.
   verify done in 200.9s
+  draft done in 149.7s
+  Match: 100/100 (100.0%)  |  First divergence: NONE (perfect match)
+  Time: verify=200.9s  draft=149.7s
+
+[2/12] "function debounce(fn, delay) {\n  ..."
+  verify done in 176.9s
+  draft done in 179.0s
+  Match: 100/100 (100.0%)  |  First divergence: NONE (perfect match)
+  Time: verify=176.9s  draft=179.0s
+
+[3/12] "Solve step by step: If a train travels at 60 mph for 2.5 hou..."
+  verify done in 196.8s
+  draft done in 155.1s
+  Match: 100/100 (100.0%)  |  First divergence: NONE (perfect match)
+  Time: verify=196.8s  draft=155.1s
+
+[4/12] "What is the derivative of f(x) = x^3 * ln(x)? Show your work..."

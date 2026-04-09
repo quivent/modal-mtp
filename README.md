@@ -142,3 +142,20 @@ The initial 100% match result was at FP32 on CPU. **At FP16 (production precisio
 - Pure attention-skip drafting won't work at FP16 with high acceptance rate
 - Possible paths: partial attention skip (keep some layers), lightweight attention approximation, or mixed-precision recurrence (FP32 DeltaNet state with FP16 compute)
 - The FP32 result proves the architecture is sound — it's a precision problem, not a representational one
+
+## FP32 State Accumulation Path
+
+The divergence is a precision problem. vLLM already supports `--mamba-ssm-cache-dtype float32` which keeps the DeltaNet recurrent state in FP32 while compute stays BF16. Cost: 150MB per request (vs 77MB at BF16). Negligible.
+
+The CPU FP32 test proved 100% accuracy at 50 tokens. The BF16 GPU test showed early divergence. The fix is FP32 state accumulation — which can only be validated once the model runner draft loop is wired up, since HuggingFace's `generate()` doesn't expose the state dtype control.
+
+### Test matrix so far
+
+| Compute | State | 50-tok accuracy | Notes |
+|---------|-------|-----------------|-------|
+| FP32 | FP32 | **100%** (5/5 prompts) | CPU test, proves architecture |
+| FP16 | FP16 | **~15%** avg (12 prompts) | GPU, diverges token 1-10 |
+| BF16 | BF16 | **~50%** avg (8 prompts) | GPU, 4/8 at 100%, 4/8 early diverge |
+| BF16 | FP32 | **untested in vLLM** | Needs model runner integration |
+
+The BF16 compute + FP32 state combination is the target. vLLM's `--mamba-ssm-cache-dtype float32` enables it. The model runner draft loop needs to be wired up to test.
